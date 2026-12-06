@@ -25,3 +25,9 @@ O workflow `security.yml` executa auditoria das dependências, testes e build em
 SMTP configurado não comprova entrega na caixa do destinatário. Antes do lançamento, verificar envio e receção com uma conta real controlada pela MUDS, SPF/DKIM/DMARC e pasta de spam. As contas Hostinger e GitHub devem ter MFA, recuperação segura e acessos mínimos. Estas configurações de conta não são alteradas sem o titular.
 
 Confirmar proteção CDN/anti-DDoS na Hostinger e acompanhar eventos. Não simular DDoS contra produção. Uma auditoria independente e testes de carga no ambiente equivalente ao alojamento continuam necessários para obter uma avaliação externa de lançamento.
+
+## Transferência bancária manual
+
+Na Hostinger, na aplicação Node.js de `menuao.online`, abre **Variáveis de ambiente**. Configura no servidor `BAI_TRANSFER_HOLDER` e `BAI_TRANSFER_IBAN` com as coordenadas confirmadas junto do BAI. `BAI_TRANSFER_ACCOUNT`, `BAI_TRANSFER_NBA` e `BAI_TRANSFER_SWIFT` são opcionais. Não colocar valores reais em código, exemplos, screenshots ou Git. Só definir `BAI_TRANSFER_ENABLED=true` depois de ter os dados confirmados. Coordenadas inválidas ou incompletas deixam a instrução de transferência indisponível, sem interromper o serviço.
+
+Em ambiente isolado, validar a área autenticada do proprietário, **Assinatura → Pagamento por transferência bancária**. O formulário recebe comprovativos para um pedido existente, inclusive se a transferência estiver temporariamente indisponível. A equipa deve confrontar no extrato a entrada, o valor em AOA e a referência do pedido antes de ativar a assinatura. O carregamento de um comprovativo nunca ativa uma assinatura. A disponibilização destas coordenadas não integra o BAI nem transfere fundos automaticamente.

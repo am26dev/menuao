@@ -4,15 +4,7 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync, writeFileSync, statfsSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import { canReadPaymentProof, currentProofRequest } from "./security.mjs";
-export const bankDetails = {
-  holder: "MUDS - PRESTAÇÃO DE SERVIÇOS E COMERCIO GERAL, LDA",
-  bank: "BAI",
-  account: "138646174 10 003",
-  nba: "0040 0000 38646174103 30",
-  iban: "AO06 0040 0000 3864 6174 1033 0",
-  swift: "BAIPAOLU",
-  currency: "Kz",
-};
+import { configuredBaiTransfer } from "./bai-transfer.mjs";
 export function installCommerceRoutes({
   app,
   db,
@@ -28,6 +20,9 @@ export function installCommerceRoutes({
   rate,
   sessionCurrent,
 }) {
+  const bankDetails = configuredBaiTransfer(process.env);
+  if (process.env.BAI_TRANSFER_ENABLED === "true" && !bankDetails)
+    console.error("BAI transfer disabled: incomplete or invalid runtime configuration.");
   const dir = path.join(dataDir, "receipts");
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   db.exec(
@@ -44,7 +39,7 @@ export function installCommerceRoutes({
   );
   const proofsToday = (id) => countToday.get(id, Date.now() - 86400000).n;
   app.get("/api/account/payment", auth, owner, (req, res) =>
-    res.json({
+    res.set("Cache-Control", "private, no-store").json({
       bank: bankDetails,
       proofs: db
         .prepare(
