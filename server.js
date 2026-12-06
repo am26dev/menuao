@@ -22,6 +22,7 @@ import helmet from "helmet";
 import { rateLimit } from "express-rate-limit";
 import QRCode from "qrcode";
 import {
+  isCatalogEntry,
   newSecret,
   totp,
   verifyTotp,
@@ -671,8 +672,8 @@ INSERT OR IGNORE INTO subscriptions(user) SELECT id FROM users WHERE role='owner
         "INSERT INTO subscriptions(user,requested_plan,requested_cycle) VALUES(?,?,?)",
       ).run(
         id,
-        plans[req.body.plan] ? req.body.plan : "essencial",
-        billingCycles[req.body.billingCycle]
+        isCatalogEntry(plans, req.body.plan) ? req.body.plan : "essencial",
+        isCatalogEntry(billingCycles, req.body.billingCycle)
           ? req.body.billingCycle
           : "trimestral",
       );
@@ -1340,8 +1341,8 @@ INSERT OR IGNORE INTO subscriptions(user) SELECT id FROM users WHERE role='owner
             : Number(b.endsAt),
         id = Number(req.params.id);
       if (
-        !plans[b.plan] ||
-        !billingCycles[cycle] ||
+        !isCatalogEntry(plans, b.plan) ||
+        !isCatalogEntry(billingCycles, cycle) ||
         !["pending", "active", "suspended", "cancelled"].includes(b.status) ||
         !Number.isSafeInteger(ends) ||
         ends < 0 ||

@@ -73,3 +73,23 @@ export function decryptSecret(secret, key) {
   d.setAuthTag(b.subarray(12, 28));
   return d.update(b.subarray(28)).toString("utf8") + d.final("utf8");
 }
+
+export function isCatalogEntry(catalog, id) {
+  return typeof id === "string" && Object.hasOwn(catalog, id);
+}
+
+export function canReadPaymentProof(user, proofOwnerId) {
+  if (user.role === "owner") return user.id === proofOwnerId;
+  if (!user.mfa_enabled) return false;
+  return (
+    user.role === "admin" ||
+    (user.role === "manager" &&
+      user.permissions.includes("subscriptions.manage"))
+  );
+}
+
+export function currentProofRequest(expected, current, proofsToday) {
+  if (!expected || expected !== current) return "stale";
+  if (proofsToday >= 10) return "daily-limit";
+  return "ready";
+}
