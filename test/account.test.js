@@ -151,7 +151,7 @@ test("Password recovery, temporary administrator and subscription periods", asyn
       },
     );
     await t.test(
-      "Monthly prices, three periods and pending requests",
+      "Prepaid prices, three periods and pending requests",
       async () => {
         owner = await api("/register", {
           email: "recovery@example.test",
@@ -160,26 +160,15 @@ test("Password recovery, temporary administrator and subscription periods", asyn
           billingCycle: "anual",
         });
         const me = await api("/me", undefined, owner.cookie, "GET");
-        assert.equal(me.data.plans.essencial.price, 7995);
-        assert.equal(me.data.plans.profissional.price, 14995);
-        assert.equal(me.data.plans.multiespacos.price, 23995);
+        assert.deepEqual(me.data.plans.essencial.totals, { trimestral: 24900, semestral: 47310, anual: 89640 });
+        assert.deepEqual(me.data.plans.profissional.totals, { trimestral: 59700, semestral: 113430, anual: 214920 });
+        assert.deepEqual(me.data.plans.multiespacos.totals, { trimestral: 119700, semestral: 227430, anual: 430920 });
+        assert.equal(me.data.subscription.effectiveSpaceLimit, 1);
         assert.deepEqual(
           Object.values(me.data.billingCycles).map((x) => x.months),
           [3, 6, 12],
         );
         assert.equal(me.data.subscription.requested_cycle, "anual");
-        for (const [cycle, m] of [
-          ["trimestral", 3],
-          ["semestral", 6],
-          ["anual", 12],
-        ]) {
-          const r = await api(
-            "/account/subscription-request",
-            { plan: "essencial", billingCycle: cycle },
-            owner.cookie,
-          );
-          assert.equal(r.data.total, 7995 * m);
-        }
         assert.equal(
           (
             await api(
@@ -191,11 +180,20 @@ test("Password recovery, temporary administrator and subscription periods", asyn
           400,
         );
         const id = me.data.id;
-        for (const [cycle, m] of [
-          ["trimestral", 3],
-          ["semestral", 6],
-          ["anual", 12],
+        for (const [cycle, m, expected] of [
+          ["trimestral", 3, 59700],
+          ["semestral", 6, 113430],
+          ["anual", 12, 214920],
         ]) {
+          const quote = await api("/account/subscription-request", { plan: "profissional", billingCycle: cycle }, owner.cookie);
+          assert.equal(quote.status, 200);
+          assert.equal(quote.data.total, expected);
+          assert.equal(quote.data.spaces, 3);
+          const wrong = await api("/admin/subscriptions/" + id, {
+            plan: "essencial", billingCycle: cycle, status: "active",
+            reference: "test-different-plan", confirmationPassword: password,
+          }, admin.cookie, "PUT");
+          assert.equal(wrong.status, 409);
           const r = await api(
             "/admin/subscriptions/" + id,
             {
@@ -213,6 +211,7 @@ test("Password recovery, temporary administrator and subscription periods", asyn
             .prepare("SELECT * FROM subscriptions WHERE user=?")
             .get(id);
           assert.equal(saved.billing_cycle, cycle);
+          assert.equal(saved.contract_total, expected);
           assert.ok(saved.ends_at > Date.now() + (m * 28 - 1) * 86400000);
           assert.equal(saved.requested_cycle, null);
         }
@@ -282,7 +281,7 @@ test("Password recovery, temporary administrator and subscription periods", asyn
             ).status,
             400,
           );
-        const original = me.data.subscription.ends_at;
+        let original = me.data.subscription.ends_at;
         const r = await api(
           "/account/subscription-request",
           { plan: "essencial", billingCycle: "semestral", kind: "change" },
@@ -311,6 +310,20 @@ test("Password recovery, temporary administrator and subscription periods", asyn
           overview.data.users.find((u) => u.id === me.data.id).request_id,
           r.data.requestId,
         );
+        const blockedChange = await api(
+          "/account/subscription-request",
+          { plan: "profissional", billingCycle: "anual", kind: "renew" },
+          owner.cookie,
+        );
+        assert.equal(blockedChange.status, 409);
+        const confirmOriginal = await api("/admin/subscriptions/" + me.data.id, {
+          plan: "essencial", billingCycle: "semestral", status: "active",
+          reference: "synthetic-previous-request", confirmationPassword: password,
+        }, admin.cookie, "PUT");
+        assert.equal(confirmOriginal.status, 200);
+        const updated = await api("/me", undefined, owner.cookie, "GET");
+        assert.ok(updated.data.subscription.ends_at >= original);
+        original = updated.data.subscription.ends_at;
         const renewal = await api(
           "/account/subscription-request",
           { plan: "profissional", billingCycle: "anual", kind: "renew" },

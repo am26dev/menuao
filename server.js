@@ -1311,7 +1311,7 @@ INSERT OR IGNORE INTO subscriptions(user) SELECT id FROM users WHERE role='owner
         settling = b.status === "active" && !!previous.request_id,
         hasCurrentTerm = previous.ends_at > now && previous.space_limit != null && previous.contract_total != null,
         keepingTerm = hasCurrentTerm && !settling && b.plan === previous.plan && cycle === previous.billing_cycle,
-        ends =
+        proposedEnd =
           b.endsAt === undefined && keepingTerm
             ? previous.ends_at
             : b.endsAt === undefined
@@ -1333,6 +1333,7 @@ INSERT OR IGNORE INTO subscriptions(user) SELECT id FROM users WHERE role='owner
                 return d.getTime();
               })()
             : Number(b.endsAt),
+        ends = hasCurrentTerm && b.status === "active" ? Math.max(proposedEnd, previous.ends_at) : proposedEnd,
         id = Number(req.params.id);
       if (
         !quote ||
@@ -1366,7 +1367,7 @@ INSERT OR IGNORE INTO subscriptions(user) SELECT id FROM users WHERE role='owner
 
       const spaces = settling ? previous.requested_space_limit : keepingTerm ? previous.space_limit : quote.spaces;
       const gross = settling ? previous.requested_total : keepingTerm ? previous.contract_total : quote.total;
-      const preservingPaidQuota = settling && previous.requested_kind === "renew" && hasCurrentTerm && previous.space_limit > spaces;
+      const preservingPaidQuota = settling && hasCurrentTerm && previous.space_limit > spaces;
       const protectedLimit = preservingPaidQuota ? Math.max(previous.space_limit, previous.previous_space_limit ?? 0) : previous.previous_space_limit;
       const protectedUntil = preservingPaidQuota ? Math.max(previous.ends_at, previous.previous_space_limit_until ?? 0) : previous.previous_space_limit_until;
       if (
