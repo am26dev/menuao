@@ -16,30 +16,24 @@ export function Payment({ api, request }) {
       <h2>Pagamento por transferência bancária</h2>
       {data ? (
         <>
-          <p>
-            <strong>{data.bank.holder}</strong>
-          </p>
-          <dl>
-            <dt>Banco</dt>
-            <dd>{data.bank.bank}</dd>
-            <dt>Conta</dt>
-            <dd>{data.bank.account}</dd>
-            <dt>IBAN</dt>
-            <dd style={{ overflowWrap: "anywhere" }}>{data.bank.iban}</dd>
-            <dt>NBA</dt>
-            <dd>{data.bank.nba}</dd>
-            <dt>BIC / SWIFT</dt>
-            <dd>{data.bank.swift}</dd>
-          </dl>
-          <p>
-            Mesmo banco (BAI): ativação na hora, após confirmação da receção.
-            Bancos diferentes: ativação em até 24 horas após confirmação da
-            transferência.
-          </p>
-          <p>
-            Indica a referência da solicitação na transferência. O envio do
-            comprovativo não confirma automaticamente o pagamento.
-          </p>
+          {data.bank ? (
+            <>
+              <p><strong>{data.bank.holder}</strong></p>
+              <dl>
+                <dt>Banco</dt>
+                <dd>{data.bank.bank}</dd>
+                {data.bank.account && <><dt>Conta</dt><dd>{data.bank.account}</dd></>}
+                <dt>IBAN</dt>
+                <dd style={{ overflowWrap: "anywhere" }}>{data.bank.iban}</dd>
+                {data.bank.nba && <><dt>NBA</dt><dd>{data.bank.nba}</dd></>}
+                {data.bank.swift && <><dt>BIC / SWIFT</dt><dd>{data.bank.swift}</dd></>}
+              </dl>
+              <p>Indica a referência do pedido na transferência.</p>
+            </>
+          ) : (
+            <p>As coordenadas bancárias não estão disponíveis. Não faças uma nova transferência sem confirmação da Muds.</p>
+          )}
+          <p>Enviar um comprovativo não confirma o pagamento. A assinatura só é ativada após verificação da entrada na conta.</p>
           {request ? (
             <form
               onSubmit={async (e) => {
@@ -131,7 +125,7 @@ export function PaymentReview({ api, userId }) {
             <a href={"/api/payment-proofs/" + p.id}>Descarregar comprovativo</a>{" "}
             · {p.request_id} ·{" "}
             {p.bank_kind === "same"
-              ? "BAI · na hora"
+              ? "BAI · transferência interna"
               : "Outro banco · 24 horas"}{" "}
             · {p.status === "verified" ? "Verificado" : "Em verificação"}
           </p>
