@@ -59,6 +59,19 @@ export function catalogQuote(plan, cycle, old = false) {
     : { total: plans[plan].totals[cycle], spaces: plans[plan].spaces };
 }
 
+// The operation must be synchronous and must not send HTTP responses.
+export function immediatePricingTransaction(db, operation) {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const result = operation();
+    db.exec("COMMIT");
+    return result;
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
 export function newSubscriptionQuotesAllowed(env) {
   return env.MENU_DISABLE_NEW_QUOTES !== "true";
 }

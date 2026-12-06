@@ -3,7 +3,7 @@ import { installCommerceRoutes } from "./commerce-routes.mjs";
 import nodemailer from "nodemailer";
 import { installAccountRoutes } from "./account-routes.mjs";
 import { startOperations } from "./operations.mjs";
-import { plans, billingCycles, catalogQuote, quotaFor, migrateSubscriptionPricing } from "./subscription-pricing.mjs";
+import { plans, billingCycles, catalogQuote, quotaFor, migrateSubscriptionPricing, immediatePricingTransaction } from "./subscription-pricing.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { randomBytes, scrypt, timingSafeEqual, createHash } from "node:crypto";
 import { promisify } from "node:util";
@@ -1303,85 +1303,77 @@ INSERT OR IGNORE INTO subscriptions(user) SELECT id FROM users WHERE role='owner
     permit("subscriptions.manage"),
     reauth,
     (req, res) => {
-      const b = req.body,
-        previous = subscription(Number(req.params.id)),
-        cycle = b.billingCycle || previous.requested_cycle || previous.billing_cycle || "trimestral",
-        quote = catalogQuote(b.plan, cycle),
-        now = Date.now(),
-        settling = b.status === "active" && !!previous.request_id,
-        hasCurrentTerm = previous.ends_at > now && previous.space_limit != null && previous.contract_total != null,
-        keepingTerm = hasCurrentTerm && !settling && b.plan === previous.plan && cycle === previous.billing_cycle,
-        proposedEnd =
-          b.endsAt === undefined && keepingTerm
-            ? previous.ends_at
-            : b.endsAt === undefined
-            ? (() => {
-                const d = new Date(
-                  previous.requested_kind === "renew"
-                    ? Math.max(Date.now(), previous.ends_at || 0)
-                    : Date.now(),
-                );
-                const day = d.getUTCDate();
-                d.setUTCDate(1);
-                d.setUTCMonth(
-                  d.getUTCMonth() + (billingCycles[cycle]?.months || 0),
-                );
-                const lastDay = new Date(
-                  Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0),
-                ).getUTCDate();
-                d.setUTCDate(Math.min(day, lastDay));
-                return d.getTime();
-              })()
-            : Number(b.endsAt),
-        ends = hasCurrentTerm && b.status === "active" ? Math.max(proposedEnd, previous.ends_at) : proposedEnd,
-        id = Number(req.params.id);
-      if (
-        !quote ||
-        !["pending", "active", "suspended", "cancelled"].includes(b.status) ||
-        !Number.isSafeInteger(ends) ||
-        ends < 0 ||
-        ends >
-          Date.now() +
-            (previous.requested_kind === "renew" ? 732 : 366) * 86400000
-      )
-        return fail(
-          res,
-          "Plano, estado ou validade inválidos para o período solicitado.",
-        );
-      if (
-        b.status === "active" &&
-        (ends <= Date.now() || !clean(b.reference, 200))
-      )
-        return fail(
-          res,
-          "Indica a validade futura e a referência do pagamento verificado.",
-        );
-      if (
-        !db.prepare("SELECT id FROM users WHERE id=? AND role='owner'").get(id)
-      )
-        return fail(res, "Conta não encontrada.", 404);
-      if (settling &&
-        (b.plan !== previous.requested_plan || cycle !== previous.requested_cycle ||
-         !Number.isSafeInteger(previous.requested_total) || !Number.isSafeInteger(previous.requested_space_limit)))
-        return fail(res, "Confirma o plano e o período do pedido já emitido. Não alteres o seu valor.", 409);
+      const b = req.body;
+      const result = immediatePricingTransaction(db, () => {
+        const previous = subscription(Number(req.params.id)),
+          cycle = b.billingCycle || previous.requested_cycle || previous.billing_cycle || "trimestral",
+          quote = catalogQuote(b.plan, cycle),
+          now = Date.now(),
+          settling = b.status === "active" && !!previous.request_id,
+          hasCurrentTerm = previous.ends_at > now && previous.space_limit != null && previous.contract_total != null,
+          keepingTerm = hasCurrentTerm && !settling && b.plan === previous.plan && cycle === previous.billing_cycle,
+          proposedEnd =
+            b.endsAt === undefined && keepingTerm
+              ? previous.ends_at
+              : b.endsAt === undefined
+              ? (() => {
+                  const d = new Date(
+                    previous.requested_kind === "renew"
+                      ? Math.max(Date.now(), previous.ends_at || 0)
+                      : Date.now(),
+                  );
+                  const day = d.getUTCDate();
+                  d.setUTCDate(1);
+                  d.setUTCMonth(
+                    d.getUTCMonth() + (billingCycles[cycle]?.months || 0),
+                  );
+                  const lastDay = new Date(
+                    Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0),
+                  ).getUTCDate();
+                  d.setUTCDate(Math.min(day, lastDay));
+                  return d.getTime();
+                })()
+              : Number(b.endsAt),
+          ends = hasCurrentTerm && b.status === "active" ? Math.max(proposedEnd, previous.ends_at) : proposedEnd,
+          id = Number(req.params.id);
 
-      const spaces = settling ? previous.requested_space_limit : keepingTerm ? previous.space_limit : quote.spaces;
-      const gross = settling ? previous.requested_total : keepingTerm ? previous.contract_total : quote.total;
-      const preservingPaidQuota = settling && hasCurrentTerm && previous.space_limit > spaces;
-      const protectedLimit = preservingPaidQuota ? Math.max(previous.space_limit, previous.previous_space_limit ?? 0) : previous.previous_space_limit;
-      const protectedUntil = preservingPaidQuota ? Math.max(previous.ends_at, previous.previous_space_limit_until ?? 0) : previous.previous_space_limit_until;
-      if (
-        b.status === "active" &&
-        db.prepare("SELECT COUNT(*) AS n FROM spaces WHERE owner=?").get(id).n >
-        spaces
-      )
-        return fail(
-          res,
-          "A conta tem mais estabelecimentos que o limite deste plano.",
-          409,
-        );
-      db.exec("BEGIN IMMEDIATE");
-      try {
+        if (b.status === "active" && (previous.request_id ?? null) !== (b.requestId ?? null))
+          return { code: 409, message: "O pedido pendente já mudou. Atualiza a lista e confirma a referência correta." };
+        if (
+          !quote ||
+          !["pending", "active", "suspended", "cancelled"].includes(b.status) ||
+          !Number.isSafeInteger(ends) ||
+          ends < 0 ||
+          ends >
+            Date.now() +
+              (previous.requested_kind === "renew" ? 732 : 366) * 86400000
+        )
+          return { code: 400, message: "Plano, estado ou validade inválidos para o período solicitado." };
+        if (
+          b.status === "active" &&
+          (ends <= Date.now() || !clean(b.reference, 200))
+        )
+          return { code: 400, message: "Indica a validade futura e a referência do pagamento verificado." };
+        if (
+          !db.prepare("SELECT id FROM users WHERE id=? AND role='owner'").get(id)
+        )
+          return { code: 404, message: "Conta não encontrada." };
+        if (settling &&
+          (b.plan !== previous.requested_plan || cycle !== previous.requested_cycle ||
+           !Number.isSafeInteger(previous.requested_total) || !Number.isSafeInteger(previous.requested_space_limit)))
+          return { code: 409, message: "Confirma o plano e o período do pedido já emitido. Não alteres o seu valor." };
+
+        const spaces = settling ? previous.requested_space_limit : keepingTerm ? previous.space_limit : quote.spaces;
+        const gross = settling ? previous.requested_total : keepingTerm ? previous.contract_total : quote.total;
+        const preservingPaidQuota = settling && hasCurrentTerm && previous.space_limit > spaces;
+        const protectedLimit = preservingPaidQuota ? Math.max(previous.space_limit, previous.previous_space_limit ?? 0) : previous.previous_space_limit;
+        const protectedUntil = preservingPaidQuota ? Math.max(previous.ends_at, previous.previous_space_limit_until ?? 0) : previous.previous_space_limit_until;
+        if (
+          b.status === "active" &&
+          db.prepare("SELECT COUNT(*) AS n FROM spaces WHERE owner=?").get(id).n >
+          spaces
+        )
+          return { code: 409, message: "A conta tem mais estabelecimentos que o limite deste plano." };
         if (b.status === "active") {
           db.prepare(
             "INSERT INTO subscriptions(user,plan,status,ends_at,reference,updated_at,billing_cycle,space_limit,contract_total,previous_space_limit,previous_space_limit_until) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(user) DO UPDATE SET plan=excluded.plan,status=excluded.status,ends_at=excluded.ends_at,reference=excluded.reference,updated_at=excluded.updated_at,billing_cycle=excluded.billing_cycle,space_limit=excluded.space_limit,contract_total=excluded.contract_total,previous_space_limit=excluded.previous_space_limit,previous_space_limit_until=excluded.previous_space_limit_until,requested_plan=NULL,requested_cycle=NULL,request_id=NULL,requested_kind=NULL,requested_at=NULL,requested_total=NULL,requested_space_limit=NULL",
@@ -1398,11 +1390,9 @@ INSERT OR IGNORE INTO subscriptions(user) SELECT id FROM users WHERE role='owner
         audit(req, "subscription." + b.status, id, b.status === "active"
           ? b.plan + " " + cycle + " " + gross + " Kz " + clean(b.reference, 200)
           : "Estado alterado; termos e pedidos preservados");
-        db.exec("COMMIT");
-      } catch (error) {
-        db.exec("ROLLBACK");
-        throw error;
-      }
+        return {};
+      });
+      if (result.code) return fail(res, result.message, result.code);
       res.json({ ok: true });
     },
   );

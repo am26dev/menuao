@@ -1548,6 +1548,7 @@ function Staff({ user }) {
                     const d = Object.fromEntries(new FormData(e.currentTarget));
                     confirmAction("/admin/subscriptions/" + u.id, "PUT", {
                       ...d,
+                      requestId: u.request_id ?? null,
                       endsAt: d.end
                         ? new Date(d.end + "T23:59:59Z").getTime()
                         : undefined,

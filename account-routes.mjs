@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { appendFileSync } from "node:fs";
 import { rateLimit } from "express-rate-limit";
-import { newSubscriptionQuotesAllowed } from "./subscription-pricing.mjs";
+import { immediatePricingTransaction, newSubscriptionQuotesAllowed } from "./subscription-pricing.mjs";
 export function installAccountRoutes({
   app,
   db,
@@ -548,50 +548,28 @@ export function installAccountRoutes({
     const quote = catalogQuote(plan, billingCycle);
     if (!quote || !["new", "change", "renew"].includes(kind))
       return fail(res, "Escolhe um plano, período e tipo de pedido válidos.");
-    const prior = db
-      .prepare("SELECT * FROM subscriptions WHERE user=?")
-      .get(req.user.id);
-    if (
-      prior?.request_id &&
-      prior.requested_plan === plan &&
-      prior.requested_cycle === billingCycle &&
-      prior.requested_kind === kind
-    )
-      return res.json({
-        ok: true,
-        requestId: prior.request_id,
-        total: prior.requested_total,
-        spaces: prior.requested_space_limit,
-        alreadyRequested: true,
-      });
-    if (prior?.request_id)
-      return fail(res, "Já tens um pedido pendente. Contacta a Muds para o substituir sem perder o comprovativo.", 409);
-    if (!newSubscriptionQuotesAllowed(process.env))
-      return fail(res, "Os novos pedidos estão temporariamente indisponíveis. O teu pedido existente não é alterado.", 503);
-    if (db.prepare("SELECT COUNT(*) AS n FROM spaces WHERE owner=?").get(req.user.id).n > quote.spaces)
-      return fail(res, "O plano não cobre todos os teus estabelecimentos. Escolhe um plano adequado ou contacta a Muds.", 409);
-    const requestId = "MO-" + randomBytes(6).toString("hex").toUpperCase();
-    db.exec("BEGIN IMMEDIATE");
-    try {
+    const result = immediatePricingTransaction(db, () => {
+      const prior = db.prepare("SELECT * FROM subscriptions WHERE user=?").get(req.user.id);
+      if (prior?.request_id && prior.requested_plan === plan &&
+          prior.requested_cycle === billingCycle && prior.requested_kind === kind)
+        return { receipt: {
+          ok: true, requestId: prior.request_id, total: prior.requested_total,
+          spaces: prior.requested_space_limit, alreadyRequested: true,
+        } };
+      if (prior?.request_id)
+        return { code: 409, message: "Já tens um pedido pendente. Contacta a Muds para o substituir sem perder o comprovativo." };
+      if (!newSubscriptionQuotesAllowed(process.env))
+        return { code: 503, message: "Os novos pedidos estão temporariamente indisponíveis. O teu pedido existente não é alterado." };
+      if (db.prepare("SELECT COUNT(*) AS n FROM spaces WHERE owner=?").get(req.user.id).n > quote.spaces)
+        return { code: 409, message: "O plano não cobre todos os teus estabelecimentos. Escolhe um plano adequado ou contacta a Muds." };
+      const requestId = "MO-" + randomBytes(6).toString("hex").toUpperCase();
       db.prepare(
         "INSERT INTO subscriptions(user,requested_plan,requested_cycle,requested_kind,requested_at,request_id,requested_total,requested_space_limit,space_limit) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(user) DO UPDATE SET requested_plan=excluded.requested_plan,requested_cycle=excluded.requested_cycle,requested_kind=excluded.requested_kind,requested_at=excluded.requested_at,request_id=excluded.request_id,requested_total=excluded.requested_total,requested_space_limit=excluded.requested_space_limit",
       ).run(req.user.id, plan, billingCycle, kind, Date.now(), requestId, quote.total, quote.spaces, catalogQuote("essencial", "trimestral").spaces);
-      audit(
-        req,
-        "subscription.requested",
-        req.user.id,
-        requestId + " " + kind + " " + plan + " " + billingCycle,
-      );
-      db.exec("COMMIT");
-    } catch (e) {
-      db.exec("ROLLBACK");
-      throw e;
-    }
-    res.json({
-      ok: true,
-      requestId,
-      total: quote.total,
-      spaces: quote.spaces,
+      audit(req, "subscription.requested", req.user.id, requestId + " " + kind + " " + plan + " " + billingCycle);
+      return { receipt: { ok: true, requestId, total: quote.total, spaces: quote.spaces } };
     });
+    if (result.code) return fail(res, result.message, result.code);
+    res.json(result.receipt);
   });
 }

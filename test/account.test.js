@@ -189,12 +189,17 @@ test("Password recovery, temporary administrator and subscription periods", asyn
           ["semestral", 6, 113430],
           ["anual", 12, 214920],
         ]) {
-          const quote = await api("/account/subscription-request", { plan: "profissional", billingCycle: cycle }, owner.cookie);
+          const [quote, second] = await Promise.all([
+            api("/account/subscription-request", { plan: "profissional", billingCycle: cycle }, owner.cookie),
+            api("/account/subscription-request", { plan: "profissional", billingCycle: cycle }, owner.cookie),
+          ]);
+          assert.equal(second.status, 200);
+          assert.equal(second.data.requestId, quote.data.requestId);
           assert.equal(quote.status, 200);
           assert.equal(quote.data.total, expected);
           assert.equal(quote.data.spaces, 3);
           const wrong = await api("/admin/subscriptions/" + id, {
-            plan: "essencial", billingCycle: cycle, status: "active",
+            plan: "essencial", billingCycle: cycle, status: "active", requestId: quote.data.requestId,
             reference: "test-different-plan", confirmationPassword: password,
           }, admin.cookie, "PUT");
           assert.equal(wrong.status, 409);
@@ -205,6 +210,7 @@ test("Password recovery, temporary administrator and subscription periods", asyn
               billingCycle: cycle,
               status: "active",
               reference: "test-payment",
+              requestId: quote.data.requestId,
               confirmationPassword: password,
             },
             admin.cookie,
@@ -322,7 +328,7 @@ test("Password recovery, temporary administrator and subscription periods", asyn
         assert.equal(blockedChange.status, 409);
         const confirmOriginal = await api("/admin/subscriptions/" + me.data.id, {
           plan: "essencial", billingCycle: "semestral", status: "active",
-          reference: "synthetic-previous-request", confirmationPassword: password,
+          reference: "synthetic-previous-request", requestId: r.data.requestId, confirmationPassword: password,
         }, admin.cookie, "PUT");
         assert.equal(confirmOriginal.status, 200);
         const updated = await api("/me", undefined, owner.cookie, "GET");
@@ -335,6 +341,13 @@ test("Password recovery, temporary administrator and subscription periods", asyn
         );
         assert.equal(renewal.status, 200);
         assert.notEqual(renewal.data.requestId, r.data.requestId);
+        const staleApproval = await api("/admin/subscriptions/" + me.data.id, {
+          plan: "profissional", billingCycle: "anual", status: "active",
+          reference: "synthetic-old-reference", requestId: r.data.requestId, confirmationPassword: password,
+        }, admin.cookie, "PUT");
+        assert.equal(staleApproval.status, 409);
+        const stillPending = await api("/me", undefined, owner.cookie, "GET");
+        assert.equal(stillPending.data.subscription.request_id, renewal.data.requestId);
         assert.equal(
           (
             await api(
@@ -344,6 +357,7 @@ test("Password recovery, temporary administrator and subscription periods", asyn
                 billingCycle: "anual",
                 status: "active",
                 reference: "renewal-test",
+                requestId: renewal.data.requestId,
                 confirmationPassword: password,
               },
               admin.cookie,
@@ -353,6 +367,13 @@ test("Password recovery, temporary administrator and subscription periods", asyn
           200,
         );
         const renewed = await api("/me", undefined, owner.cookie, "GET");
+        const duplicateApproval = await api("/admin/subscriptions/" + me.data.id, {
+          plan: "profissional", billingCycle: "anual", status: "active",
+          reference: "renewal-test", requestId: renewal.data.requestId, confirmationPassword: password,
+        }, admin.cookie, "PUT");
+        assert.equal(duplicateApproval.status, 409);
+        const afterDuplicate = await api("/me", undefined, owner.cookie, "GET");
+        assert.equal(afterDuplicate.data.subscription.ends_at, renewed.data.subscription.ends_at);
         assert.ok(
           renewed.data.subscription.ends_at > original + 364 * 86400000,
         );
