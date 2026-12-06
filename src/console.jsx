@@ -300,9 +300,8 @@ function SubscriptionChoice({ user, refresh }) {
           requestId: sub.request_id,
           plan: sub.requested_plan,
           billingCycle: sub.requested_cycle,
-          total:
-            user.plans[sub.requested_plan]?.price *
-            user.billingCycles[sub.requested_cycle]?.months,
+          total: sub.requested_total,
+          spaces: sub.requested_space_limit,
         }
       : null);
   function edit(action) {
@@ -351,7 +350,7 @@ function SubscriptionChoice({ user, refresh }) {
         </p>
         <p>
           Período: {user.billingCycles[sub.billing_cycle || "trimestral"].name}{" "}
-          · Até {current.spaces} estabelecimentos
+          · Até {sub.effectiveSpaceLimit} estabelecimentos
         </p>
         <div className="console-actions">
           <button className="btn" onClick={() => edit("change")}>
@@ -372,7 +371,7 @@ function SubscriptionChoice({ user, refresh }) {
           <p>
             {user.plans[request.plan]?.name} ·{" "}
             {user.billingCycles[request.billingCycle]?.name} ·{" "}
-            <strong>{amount(request.total)}</strong>
+            <strong>{request.total == null ? "Valor a confirmar pela Muds" : amount(request.total)}</strong>
           </p>
           <p>
             O pedido está guardado e visível na gestão Muds. A equipa irá
@@ -423,7 +422,7 @@ function SubscriptionChoice({ user, refresh }) {
                 <select value={plan} onChange={(e) => setPlan(e.target.value)}>
                   {Object.entries(user.plans).map(([k, p]) => (
                     <option value={k} key={k}>
-                      {p.name} · {amount(p.price)}/mês
+                      {p.name} · {p.spaces} {p.spaces === 1 ? "estabelecimento" : "estabelecimentos"}
                     </option>
                   ))}
                 </select>
@@ -446,10 +445,12 @@ function SubscriptionChoice({ user, refresh }) {
               Total do período:{" "}
               <strong>
                 {amount(
-                  user.plans[plan].price * user.billingCycles[cycle].months,
+                  user.plans[plan].totals[cycle],
                 )}
               </strong>
+              {" · Equivalente a "}{amount(user.plans[plan].totals[cycle] / user.billingCycles[cycle].months)}{" / mês"}
             </p>
+            <p>Pagamento antecipado. Se precisares de mais de 8 estabelecimentos, <a href="https://muds.ao/contacto">pede uma cotação</a>.</p>
             <p className="form-error" role="alert">
               {error}
             </p>
@@ -908,7 +909,7 @@ function Owner({ user, refresh }) {
         </div>
         <button
           className="btn"
-          disabled={user.spaces.length >= plan.spaces}
+          disabled={user.spaces.length >= sub.effectiveSpaceLimit}
           onClick={() => {
             setEditor({});
             setProduct(null);
@@ -919,10 +920,10 @@ function Owner({ user, refresh }) {
       </div>
       <section className="subscription-banner">
         <strong>
-          {plan.name} · {amount(plan.price)}/mês
+          {plan.name}
         </strong>
         <span>
-          {user.spaces.length}/{plan.spaces} estabelecimentos ·{" "}
+          {user.spaces.length}/{sub.effectiveSpaceLimit} estabelecimentos ·{" "}
           {active
             ? "Ativa até " + new Date(sub.ends_at).toLocaleDateString("pt-AO")
             : sub.status === "active"
@@ -1519,7 +1520,7 @@ function Staff({ user }) {
                 <PaymentReview api={api} userId={u.id} />
                 {u.request_id ? (
                   <p>
-                    Solicitação {u.request_id} ·{" "}
+                    Solicitação {u.request_id} · {u.requested_total == null ? "Valor por confirmar" : amount(u.requested_total)} ·{" "}
                     {u.requested_kind === "renew"
                       ? "Renovação"
                       : u.requested_kind === "change"
@@ -1562,7 +1563,7 @@ function Staff({ user }) {
                       >
                         {Object.entries(data.plans).map(([key, p]) => (
                           <option key={key} value={key}>
-                            {p.name} · {amount(p.price)} · {p.spaces} espaços
+                            {p.name} · {p.spaces} espaços
                           </option>
                         ))}
                       </select>

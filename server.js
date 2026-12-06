@@ -3,6 +3,7 @@ import { installCommerceRoutes } from "./commerce-routes.mjs";
 import nodemailer from "nodemailer";
 import { installAccountRoutes } from "./account-routes.mjs";
 import { startOperations } from "./operations.mjs";
+import { plans, billingCycles, catalogQuote, quotaFor, migrateSubscriptionPricing } from "./subscription-pricing.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { randomBytes, scrypt, timingSafeEqual, createHash } from "node:crypto";
 import { promisify } from "node:util";
@@ -103,16 +104,7 @@ INSERT OR IGNORE INTO subscriptions(user) SELECT id FROM users WHERE role='owner
   column("subscriptions", "requested_kind", "TEXT");
   column("subscriptions", "requested_at", "INTEGER");
   column("subscriptions", "request_id", "TEXT");
-  const billingCycles = {
-    trimestral: { name: "Trimestral", months: 3 },
-    semestral: { name: "Semestral", months: 6 },
-    anual: { name: "Anual", months: 12 },
-  };
-  const plans = {
-    essencial: { name: "Essencial", price: 7995, spaces: 2 },
-    profissional: { name: "Profissional", price: 14995, spaces: 5 },
-    multiespacos: { name: "Multiespaços", price: 23995, spaces: 10 },
-  };
+  migrateSubscriptionPricing(db, column);
   if (
     production &&
     !/^[a-f0-9]{64}$/.test(process.env.MFA_ENCRYPTION_KEY || "")
@@ -505,13 +497,13 @@ INSERT OR IGNORE INTO subscriptions(user) SELECT id FROM users WHERE role='owner
     next();
   }
   function subscription(id) {
-    return (
+    const record =
       db.prepare("SELECT * FROM subscriptions WHERE user=?").get(id) || {
         plan: "essencial",
         status: "pending",
         ends_at: null,
-      }
-    );
+      };
+    return { ...record, effectiveSpaceLimit: quotaFor(record) };
   }
   function ownedSpace(req, id) {
     return db
@@ -621,8 +613,7 @@ INSERT OR IGNORE INTO subscriptions(user) SELECT id FROM users WHERE role='owner
     validPassword,
     consumeMfa,
     audit,
-    plans,
-    billingCycles,
+    catalogQuote,
     nodemailer,
     encryptSecret,
     decryptSecret,
@@ -668,13 +659,12 @@ INSERT OR IGNORE INTO subscriptions(user) SELECT id FROM users WHERE role='owner
           .run(email, passwordHash, salt).lastInsertRowid,
       );
       db.prepare(
-        "INSERT INTO subscriptions(user,requested_plan,requested_cycle) VALUES(?,?,?)",
+        "INSERT INTO subscriptions(user,requested_plan,requested_cycle,space_limit) VALUES(?,?,?,?)",
       ).run(
         id,
-        plans[req.body.plan] ? req.body.plan : "essencial",
-        billingCycles[req.body.billingCycle]
-          ? req.body.billingCycle
-          : "trimestral",
+        catalogQuote(req.body.plan, "trimestral") ? req.body.plan : "essencial",
+        catalogQuote("essencial", req.body.billingCycle) ? req.body.billingCycle : "trimestral",
+        plans.essencial.spaces,
       );
       db.exec("COMMIT");
       session(res, { id, role: "owner" });
@@ -789,6 +779,7 @@ INSERT OR IGNORE INTO subscriptions(user) SELECT id FROM users WHERE role='owner
     res.clearCookie("menu_session", { path: "/" });
     res.json({ ok: true });
   });
+  app.get("/api/plans", (req, res) => res.json({ plans, billingCycles }));
   app.get("/api/me", auth, (req, res) =>
     res.json({
       ...req.user,
@@ -1004,7 +995,7 @@ INSERT OR IGNORE INTO subscriptions(user) SELECT id FROM users WHERE role='owner
       !existing &&
       db
         .prepare("SELECT COUNT(*) AS n FROM spaces WHERE owner=?")
-        .get(req.user.id).n >= (plans[sub.plan]?.spaces || 2)
+        .get(req.user.id).n >= sub.effectiveSpaceLimit
     )
       return fail(
         res,
@@ -1200,7 +1191,7 @@ INSERT OR IGNORE INTO subscriptions(user) SELECT id FROM users WHERE role='owner
         all || can("subscriptions.manage")
           ? db
               .prepare(
-                "SELECT u.id,u.email,u.name,u.role,u.permissions,u.disabled,u.activated,b.plan,b.status,b.ends_at,b.reference,b.billing_cycle,b.requested_plan,b.requested_cycle,b.request_id,b.requested_kind,b.requested_at FROM users u LEFT JOIN subscriptions b ON b.user=u.id ORDER BY u.id DESC LIMIT 1000",
+                "SELECT u.id,u.email,u.name,u.role,u.permissions,u.disabled,u.activated,b.plan,b.status,b.ends_at,b.reference,b.billing_cycle,b.requested_plan,b.requested_cycle,b.request_id,b.requested_kind,b.requested_at,b.requested_total,b.requested_space_limit FROM users u LEFT JOIN subscriptions b ON b.user=u.id ORDER BY u.id DESC LIMIT 1000",
               )
               .all()
           : [],
@@ -1314,12 +1305,16 @@ INSERT OR IGNORE INTO subscriptions(user) SELECT id FROM users WHERE role='owner
     (req, res) => {
       const b = req.body,
         previous = subscription(Number(req.params.id)),
-        cycle =
-          b.billingCycle ||
-          subscription(Number(req.params.id)).billing_cycle ||
-          "trimestral",
+        cycle = b.billingCycle || previous.requested_cycle || previous.billing_cycle || "trimestral",
+        quote = catalogQuote(b.plan, cycle),
+        now = Date.now(),
+        settling = b.status === "active" && !!previous.request_id,
+        hasCurrentTerm = previous.ends_at > now && previous.space_limit != null && previous.contract_total != null,
+        keepingTerm = hasCurrentTerm && !settling && b.plan === previous.plan && cycle === previous.billing_cycle,
         ends =
-          b.endsAt === undefined
+          b.endsAt === undefined && keepingTerm
+            ? previous.ends_at
+            : b.endsAt === undefined
             ? (() => {
                 const d = new Date(
                   previous.requested_kind === "renew"
@@ -1340,8 +1335,7 @@ INSERT OR IGNORE INTO subscriptions(user) SELECT id FROM users WHERE role='owner
             : Number(b.endsAt),
         id = Number(req.params.id);
       if (
-        !plans[b.plan] ||
-        !billingCycles[cycle] ||
+        !quote ||
         !["pending", "active", "suspended", "cancelled"].includes(b.status) ||
         !Number.isSafeInteger(ends) ||
         ends < 0 ||
@@ -1365,42 +1359,49 @@ INSERT OR IGNORE INTO subscriptions(user) SELECT id FROM users WHERE role='owner
         !db.prepare("SELECT id FROM users WHERE id=? AND role='owner'").get(id)
       )
         return fail(res, "Conta não encontrada.", 404);
+      if (settling &&
+        (b.plan !== previous.requested_plan || cycle !== previous.requested_cycle ||
+         !Number.isSafeInteger(previous.requested_total) || !Number.isSafeInteger(previous.requested_space_limit)))
+        return fail(res, "Confirma o plano e o período do pedido já emitido. Não alteres o seu valor.", 409);
+
+      const spaces = settling ? previous.requested_space_limit : keepingTerm ? previous.space_limit : quote.spaces;
+      const gross = settling ? previous.requested_total : keepingTerm ? previous.contract_total : quote.total;
+      const preservingPaidQuota = settling && previous.requested_kind === "renew" && hasCurrentTerm && previous.space_limit > spaces;
+      const protectedLimit = preservingPaidQuota ? Math.max(previous.space_limit, previous.previous_space_limit ?? 0) : previous.previous_space_limit;
+      const protectedUntil = preservingPaidQuota ? Math.max(previous.ends_at, previous.previous_space_limit_until ?? 0) : previous.previous_space_limit_until;
       if (
+        b.status === "active" &&
         db.prepare("SELECT COUNT(*) AS n FROM spaces WHERE owner=?").get(id).n >
-        plans[b.plan].spaces
+        spaces
       )
         return fail(
           res,
           "A conta tem mais estabelecimentos que o limite deste plano.",
           409,
         );
-      db.prepare(
-        "INSERT INTO subscriptions(user,plan,status,ends_at,reference,updated_at,billing_cycle) VALUES(?,?,?,?,?,?,?) ON CONFLICT(user) DO UPDATE SET plan=excluded.plan,status=excluded.status,ends_at=excluded.ends_at,reference=excluded.reference,updated_at=excluded.updated_at,billing_cycle=excluded.billing_cycle,requested_plan=NULL,requested_cycle=NULL,request_id=NULL,requested_kind=NULL,requested_at=NULL",
-      ).run(
-        id,
-        b.plan,
-        b.status,
-        ends,
-        clean(b.reference, 200),
-        Date.now(),
-        cycle,
-      );
-      if (b.status === "active" && previous.request_id)
-        db.prepare(
-          "UPDATE payment_proofs SET status='verified' WHERE user=? AND request_id=? AND status='pending'",
-        ).run(id, previous.request_id);
-      audit(
-        req,
-        "subscription." + b.status,
-        id,
-        b.plan +
-          " " +
-          cycle +
-          " " +
-          plans[b.plan].price * billingCycles[cycle].months +
-          " Kz " +
-          clean(b.reference, 200),
-      );
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        if (b.status === "active") {
+          db.prepare(
+            "INSERT INTO subscriptions(user,plan,status,ends_at,reference,updated_at,billing_cycle,space_limit,contract_total,previous_space_limit,previous_space_limit_until) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(user) DO UPDATE SET plan=excluded.plan,status=excluded.status,ends_at=excluded.ends_at,reference=excluded.reference,updated_at=excluded.updated_at,billing_cycle=excluded.billing_cycle,space_limit=excluded.space_limit,contract_total=excluded.contract_total,previous_space_limit=excluded.previous_space_limit,previous_space_limit_until=excluded.previous_space_limit_until,requested_plan=NULL,requested_cycle=NULL,request_id=NULL,requested_kind=NULL,requested_at=NULL,requested_total=NULL,requested_space_limit=NULL",
+          ).run(id, b.plan, b.status, ends, clean(b.reference, 200), now, cycle, spaces, gross, protectedLimit ?? null, protectedUntil ?? null);
+          if (settling)
+            db.prepare(
+              "UPDATE payment_proofs SET status='verified' WHERE user=? AND request_id=? AND status='pending'",
+            ).run(id, previous.request_id);
+        } else {
+          db.prepare(
+            "INSERT INTO subscriptions(user,status,updated_at,space_limit) VALUES(?,?,?,?) ON CONFLICT(user) DO UPDATE SET status=excluded.status,updated_at=excluded.updated_at",
+          ).run(id, b.status, now, plans.essencial.spaces);
+        }
+        audit(req, "subscription." + b.status, id, b.status === "active"
+          ? b.plan + " " + cycle + " " + gross + " Kz " + clean(b.reference, 200)
+          : "Estado alterado; termos e pedidos preservados");
+        db.exec("COMMIT");
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
       res.json({ ok: true });
     },
   );
