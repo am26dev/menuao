@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { appendFileSync } from "node:fs";
 import { rateLimit } from "express-rate-limit";
+import { newSubscriptionQuotesAllowed } from "./subscription-pricing.mjs";
 export function installAccountRoutes({
   app,
   db,
@@ -565,6 +566,8 @@ export function installAccountRoutes({
       });
     if (prior?.request_id)
       return fail(res, "Já tens um pedido pendente. Contacta a Muds para o substituir sem perder o comprovativo.", 409);
+    if (!newSubscriptionQuotesAllowed(process.env))
+      return fail(res, "Os novos pedidos estão temporariamente indisponíveis. O teu pedido existente não é alterado.", 503);
     if (db.prepare("SELECT COUNT(*) AS n FROM spaces WHERE owner=?").get(req.user.id).n > quote.spaces)
       return fail(res, "O plano não cobre todos os teus estabelecimentos. Escolhe um plano adequado ou contacta a Muds.", 409);
     const requestId = "MO-" + randomBytes(6).toString("hex").toUpperCase();

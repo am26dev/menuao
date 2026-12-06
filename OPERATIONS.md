@@ -25,3 +25,9 @@ O workflow `security.yml` executa auditoria das dependências, testes e build em
 SMTP configurado não comprova entrega na caixa do destinatário. Antes do lançamento, verificar envio e receção com uma conta real controlada pela MUDS, SPF/DKIM/DMARC e pasta de spam. As contas Hostinger e GitHub devem ter MFA, recuperação segura e acessos mínimos. Estas configurações de conta não são alteradas sem o titular.
 
 Confirmar proteção CDN/anti-DDoS na Hostinger e acompanhar eventos. Não simular DDoS contra produção. Uma auditoria independente e testes de carga no ambiente equivalente ao alojamento continuam necessários para obter uma avaliação externa de lançamento.
+
+## Publicação e reversão de tarifas
+
+`MENU_DISABLE_NEW_QUOTES=true` bloqueia apenas a emissão de novos pedidos de assinatura (inclui renovações). Repetições exatas de pedidos já emitidos, receção de comprovativos e revisão administrativa continuam a usar os valores/limites registados. Durante uma janela de reversão, não criar novas assinaturas sem pedido pelo painel da equipa. O catálogo público continua a mostrar o tarifário da versão ativa e não indica que um valor já foi cotado.
+
+Depois de existir um pedido emitido com a nova tarifa, não reverter para um release anterior que não reconheça `requested_total` e `requested_space_limit`: iria aceitar os dados mas recalcular montantes pelo catálogo anterior. Se houver regressão, pausa novos pedidos com a variável acima, mantém código compatível com os valores persistidos e publica uma correção para a frente. Se necessário reverter visualmente o catálogo, fazê-lo apenas em código que respeite os pedidos existentes. Antes da publicação, validar cópia e restauro isolado; nunca restaurar por cima da base ativa nem descartar transações posteriores ao snapshot.

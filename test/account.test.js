@@ -164,6 +164,10 @@ test("Password recovery, temporary administrator and subscription periods", asyn
         assert.deepEqual(me.data.plans.profissional.totals, { trimestral: 59700, semestral: 113430, anual: 214920 });
         assert.deepEqual(me.data.plans.multiespacos.totals, { trimestral: 119700, semestral: 227430, anual: 430920 });
         assert.equal(me.data.subscription.effectiveSpaceLimit, 1);
+        assert.equal(me.data.plans.essencial.price, 8300);
+        const publicPlans = await api("/plans", undefined, undefined, "GET");
+        assert.equal(publicPlans.status, 200);
+        assert.equal(publicPlans.data.plans.essencial.price, me.data.plans.essencial.price);
         assert.deepEqual(
           Object.values(me.data.billingCycles).map((x) => x.months),
           [3, 6, 12],

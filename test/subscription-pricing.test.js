@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
-import { catalogQuote, migrateSubscriptionPricing, quotaFor } from "../subscription-pricing.mjs";
+import { plans, catalogQuote, migrateSubscriptionPricing, quotaFor, newSubscriptionQuotesAllowed } from "../subscription-pricing.mjs";
 
 test("public prepaid price matrix and establishment limits are exact", () => {
   for (const [plan, spaces, expected] of [
@@ -50,4 +50,16 @@ test("a confirmed new term can retain higher paid quota until the exact prior ex
   const row = { plan: "profissional", space_limit: 3, ends_at: 3000, previous_space_limit: 5, previous_space_limit_until: 2000 };
   assert.equal(quotaFor(row, 1999), 5);
   assert.equal(quotaFor(row, 2000), 3);
+});
+
+test("older clients read a numeric catalogue-only quarterly monthly equivalent", () => {
+  assert.deepEqual(Object.values(plans).map((plan) => plan.price), [8300, 19900, 39900]);
+  assert.equal(catalogQuote("essencial", "semestral").total, 47310);
+  assert.equal(catalogQuote("essencial", "trimestral", true).total, 23985);
+});
+
+test("explicit operational switch pauses new quotes; default remains enabled", () => {
+  assert.equal(newSubscriptionQuotesAllowed({}), true);
+  assert.equal(newSubscriptionQuotesAllowed({ MENU_DISABLE_NEW_QUOTES: "false" }), true);
+  assert.equal(newSubscriptionQuotesAllowed({ MENU_DISABLE_NEW_QUOTES: "true" }), false);
 });

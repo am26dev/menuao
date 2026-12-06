@@ -1,4 +1,4 @@
-export const plans = {
+const priceCatalog = {
   "essencial": {
     "name": "Essencial",
     "spaces": 1,
@@ -27,6 +27,14 @@ export const plans = {
     }
   }
 };
+// Compatibility for older clients: quarterly catalogue equivalent per month.
+// This is not a past quote, an amount payable, or a monthly billing option.
+export const plans = Object.fromEntries(
+  Object.entries(priceCatalog).map(([id, plan]) => [
+    id,
+    { ...plan, price: plan.totals.trimestral / 3 },
+  ]),
+);
 export const billingCycles = {
   "trimestral": {
     "name": "Trimestral",
@@ -49,6 +57,10 @@ export function catalogQuote(plan, cycle, old = false) {
   return old
     ? { total: legacy[plan][0] * billingCycles[cycle].months, spaces: legacy[plan][1] }
     : { total: plans[plan].totals[cycle], spaces: plans[plan].spaces };
+}
+
+export function newSubscriptionQuotesAllowed(env) {
+  return env.MENU_DISABLE_NEW_QUOTES !== "true";
 }
 
 export function quotaFor(subscription, now = Date.now()) {

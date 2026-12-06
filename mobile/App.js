@@ -427,8 +427,7 @@ function Owner({ user, token, refresh, onError }) {
           {user.plans[user.subscription.plan].name}
         </Text>
         <Text style={s.paragraph}>
-          {money(user.plans[user.subscription.plan].price)}/mês · Até{" "}
-          {(user.subscription.effectiveSpaceLimit ?? user.plans[user.subscription.plan].spaces)} espaços
+          Até {user.subscription.effectiveSpaceLimit ?? user.plans[user.subscription.plan].spaces} estabelecimentos
         </Text>
         <Text style={s.muted}>
           Assinatura: {user.subscription.status} ·{" "}
