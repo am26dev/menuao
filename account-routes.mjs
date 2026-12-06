@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { appendFileSync } from "node:fs";
 import { rateLimit } from "express-rate-limit";
+import { isCatalogEntry } from "./security.mjs";
 export function installAccountRoutes({
   app,
   db,
@@ -546,8 +547,8 @@ export function installAccountRoutes({
     const { plan, billingCycle } = req.body,
       kind = req.body.kind || "new";
     if (
-      !plans[plan] ||
-      !billingCycles[billingCycle] ||
+      !isCatalogEntry(plans, plan) ||
+      !isCatalogEntry(billingCycles, billingCycle) ||
       !["new", "change", "renew"].includes(kind)
     )
       return fail(res, "Escolhe um plano, período e tipo de pedido válidos.");

@@ -1,8 +1,9 @@
 import multer from "multer";
 import sharp from "sharp";
 import { randomBytes } from "node:crypto";
-import { mkdirSync, writeFileSync, statfsSync } from "node:fs";
+import { mkdirSync, writeFileSync, statfsSync, unlinkSync } from "node:fs";
 import path from "node:path";
+import { canReadPaymentProof, currentProofRequest } from "./security.mjs";
 export const bankDetails = {
   holder: "MUDS - PRESTAÇÃO DE SERVIÇOS E COMERCIO GERAL, LDA",
   bank: "BAI",
@@ -35,6 +36,13 @@ export function installCommerceRoutes({
   db.exec(
     "CREATE INDEX IF NOT EXISTS payment_proofs_user_created ON payment_proofs(user,created_at DESC)",
   );
+  const getRequest = db.prepare(
+    "SELECT request_id FROM subscriptions WHERE user=?",
+  );
+  const countToday = db.prepare(
+    "SELECT COUNT(*) AS n FROM payment_proofs WHERE user=? AND created_at>?",
+  );
+  const proofsToday = (id) => countToday.get(id, Date.now() - 86400000).n;
   app.get("/api/account/payment", auth, owner, (req, res) =>
     res.json({
       bank: bankDetails,
@@ -56,9 +64,7 @@ export function installCommerceRoutes({
     rate,
     upload.single("proof"),
     async (req, res) => {
-      const sub = db
-        .prepare("SELECT request_id FROM subscriptions WHERE user=?")
-        .get(req.user.id);
+      const sub = getRequest.get(req.user.id);
       if (!sub?.request_id)
         return fail(
           res,
@@ -67,13 +73,7 @@ export function installCommerceRoutes({
         );
       if (!req.file || !["same", "other"].includes(req.body.bankKind))
         return fail(res, "Anexa o comprovativo e indica o banco de origem.");
-      if (
-        db
-          .prepare(
-            "SELECT COUNT(*) AS n FROM payment_proofs WHERE user=? AND created_at>?",
-          )
-          .get(req.user.id, Date.now() - 86400000).n >= 10
-      )
+      if (proofsToday(req.user.id) >= 10)
         return fail(res, "Limite de 10 comprovativos por dia.", 429);
       let bytes = req.file.buffer,
         type,
@@ -115,6 +115,17 @@ export function installCommerceRoutes({
       }
       if (!sessionCurrent(req))
         return fail(res, "A sessão terminou. Entra novamente.", 401);
+      // A imagem é processada assincronamente. Revalida o pedido e o limite
+      // imediatamente antes da escrita síncrona na instância SQLite.
+      const current = currentProofRequest(
+        sub.request_id,
+        getRequest.get(req.user.id)?.request_id,
+        proofsToday(req.user.id),
+      );
+      if (current === "stale")
+        return fail(res, "O pedido mudou. Volta a abrir a tua assinatura.", 409);
+      if (current === "daily-limit")
+        return fail(res, "Limite de 10 comprovativos por dia.", 429);
       if (
         db
           .prepare(
@@ -134,22 +145,29 @@ export function installCommerceRoutes({
           "O armazenamento está temporariamente indisponível. Contacta a Muds.",
           507,
         );
-      writeFileSync(path.join(dir, filename), bytes, {
-        flag: "wx",
-        mode: 0o600,
-      });
-      db.prepare(
-        "INSERT INTO payment_proofs(id,user,request_id,filename,type,bytes,bank_kind,created_at) VALUES(?,?,?,?,?,?,?,?)",
-      ).run(
-        id,
-        req.user.id,
-        sub.request_id,
-        filename,
-        type,
-        bytes.length,
-        req.body.bankKind,
-        Date.now(),
-      );
+      const receiptPath = path.join(dir, filename);
+      writeFileSync(receiptPath, bytes, { flag: "wx", mode: 0o600 });
+      try {
+        db.prepare(
+          "INSERT INTO payment_proofs(id,user,request_id,filename,type,bytes,bank_kind,created_at) VALUES(?,?,?,?,?,?,?,?)",
+        ).run(
+          id,
+          req.user.id,
+          sub.request_id,
+          filename,
+          type,
+          bytes.length,
+          req.body.bankKind,
+          Date.now(),
+        );
+      } catch (error) {
+        try {
+          unlinkSync(receiptPath);
+        } catch (cleanupError) {
+          console.error("Receipt cleanup failed:", cleanupError.code);
+        }
+        throw error;
+      }
       audit(req, "payment.proof.received", id);
       res.json({ ok: true, id });
     },
@@ -158,11 +176,7 @@ export function installCommerceRoutes({
     const p = db
       .prepare("SELECT * FROM payment_proofs WHERE id=?")
       .get(req.params.id);
-    const allowed =
-      req.user.role === "admin" ||
-      (req.user.role === "manager" &&
-        req.user.permissions.includes("subscriptions.manage"));
-    if (!p || (p.user !== req.user.id && !allowed))
+    if (!p || !canReadPaymentProof(req.user, p.user))
       return fail(res, "Comprovativo não encontrado.", 404);
     res
       .set({
