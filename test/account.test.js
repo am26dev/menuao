@@ -160,11 +160,11 @@ test("Password recovery, temporary administrator and subscription periods", asyn
           billingCycle: "anual",
         });
         const me = await api("/me", undefined, owner.cookie, "GET");
-        assert.deepEqual(me.data.plans.essencial.totals, { trimestral: 24900, semestral: 47310, anual: 89640 });
-        assert.deepEqual(me.data.plans.profissional.totals, { trimestral: 59700, semestral: 113430, anual: 214920 });
-        assert.deepEqual(me.data.plans.multiespacos.totals, { trimestral: 119700, semestral: 227430, anual: 430920 });
+        assert.deepEqual(me.data.plans.essencial.totals, { trimestral: 26700, semestral: 50730, anual: 96120 });
+        assert.deepEqual(me.data.plans.profissional.totals, { trimestral: 63900, semestral: 121410, anual: 230040 });
+        assert.deepEqual(me.data.plans.multiespacos.totals, { trimestral: 128700, semestral: 244530, anual: 463320 });
         assert.equal(me.data.subscription.effectiveSpaceLimit, 1);
-        assert.equal(me.data.plans.essencial.price, 8300);
+        assert.equal(me.data.plans.essencial.price, 8900);
         const publicPlans = await api("/plans", undefined, undefined, "GET");
         assert.equal(publicPlans.status, 200);
         assert.equal(publicPlans.data.plans.essencial.price, me.data.plans.essencial.price);
@@ -185,9 +185,9 @@ test("Password recovery, temporary administrator and subscription periods", asyn
         );
         const id = me.data.id;
         for (const [cycle, m, expected] of [
-          ["trimestral", 3, 59700],
-          ["semestral", 6, 113430],
-          ["anual", 12, 214920],
+          ["trimestral", 3, 63900],
+          ["semestral", 6, 121410],
+          ["anual", 12, 230040],
         ]) {
           const [quote, second] = await Promise.all([
             api("/account/subscription-request", { plan: "profissional", billingCycle: cycle }, owner.cookie),

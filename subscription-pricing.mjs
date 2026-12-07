@@ -3,27 +3,27 @@ const priceCatalog = {
     "name": "Essencial",
     "spaces": 1,
     "totals": {
-      "trimestral": 24900,
-      "semestral": 47310,
-      "anual": 89640
+      "trimestral": 26700,
+      "semestral": 50730,
+      "anual": 96120
     }
   },
   "profissional": {
     "name": "Profissional",
     "spaces": 3,
     "totals": {
-      "trimestral": 59700,
-      "semestral": 113430,
-      "anual": 214920
+      "trimestral": 63900,
+      "semestral": 121410,
+      "anual": 230040
     }
   },
   "multiespacos": {
     "name": "Multiespaços",
     "spaces": 8,
     "totals": {
-      "trimestral": 119700,
-      "semestral": 227430,
-      "anual": 430920
+      "trimestral": 128700,
+      "semestral": 244530,
+      "anual": 463320
     }
   }
 };
