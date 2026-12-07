@@ -5,9 +5,9 @@ import { plans, catalogQuote, migrateSubscriptionPricing, quotaFor, newSubscript
 
 test("public prepaid price matrix and establishment limits are exact", () => {
   for (const [plan, spaces, expected] of [
-    ["essencial", 1, [24900, 47310, 89640]],
-    ["profissional", 3, [59700, 113430, 214920]],
-    ["multiespacos", 8, [119700, 227430, 430920]],
+    ["essencial", 1, [26700, 50730, 96120]],
+    ["profissional", 3, [63900, 121410, 230040]],
+    ["multiespacos", 8, [128700, 244530, 463320]],
   ]) {
     for (const [position, cycle] of ["trimestral", "semestral", "anual"].entries())
       assert.deepEqual(catalogQuote(plan, cycle), { total: expected[position], spaces });
@@ -38,9 +38,9 @@ test("pricing migration is repeatable and retains paid terms and outstanding leg
     assert.equal(old.ends_at, 2000);
     assert.equal(quotaFor(old, 1999), 5);
     assert.equal(quotaFor(old, 2000), 3);
-    db.prepare("UPDATE subscriptions SET requested_total=?,requested_space_limit=? WHERE user=1").run(227430, 8);
+    db.prepare("UPDATE subscriptions SET requested_total=?,requested_space_limit=? WHERE user=1").run(244530, 8);
     migrateSubscriptionPricing(db, column);
-    assert.equal(read().requested_total, 227430);
+    assert.equal(read().requested_total, 244530);
     assert.equal(read().requested_space_limit, 8);
     assert.equal(read().contract_total, 179940);
   } finally { db.close(); }
@@ -53,8 +53,8 @@ test("a confirmed new term can retain higher paid quota until the exact prior ex
 });
 
 test("older clients read a numeric catalogue-only quarterly monthly equivalent", () => {
-  assert.deepEqual(Object.values(plans).map((plan) => plan.price), [8300, 19900, 39900]);
-  assert.equal(catalogQuote("essencial", "semestral").total, 47310);
+  assert.deepEqual(Object.values(plans).map((plan) => plan.price), [8900, 21300, 42900]);
+  assert.equal(catalogQuote("essencial", "semestral").total, 50730);
   assert.equal(catalogQuote("essencial", "trimestral", true).total, 23985);
 });
 
