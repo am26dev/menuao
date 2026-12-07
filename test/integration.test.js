@@ -269,7 +269,7 @@ test("Platform security and commercial workflows", async (t) => {
               a.cookie,
             )
           ).status,
-          200,
+          409,
         );
         assert.equal(
           (
@@ -359,8 +359,8 @@ test("Platform security and commercial workflows", async (t) => {
         );
         assert.equal((await request("/menu/" + space.slug)).status, 200);
         for (const [plan, limit] of [
-          ["profissional", 5],
-          ["multiespacos", 10],
+          ["profissional", 3],
+          ["multiespacos", 8],
         ]) {
           assert.equal(
             (
@@ -786,7 +786,7 @@ test("Platform security and commercial workflows", async (t) => {
           null,
           headers,
         );
-        assert.equal(exported.data.spaces.length, 10);
+        assert.equal(exported.data.spaces.length, 8);
         assert.equal(exported.data.password, undefined);
         assert.equal(
           (await request("/logout", "POST", {}, "", null, headers)).status,

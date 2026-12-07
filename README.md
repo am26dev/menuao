@@ -6,7 +6,15 @@ Serviço desenvolvido e gerido pela equipa Muds. Contacto oficial: https://muds.
 
 Node.js 24, Express, SQLite e painéis React. `npm ci`, `npm run build`, `npm start`. Página comercial `/`, exemplo `/demo`, estabelecimento `/painel`, equipa `/gestao`. A página comercial e o menu público preservam a interface leve existente; os painéis de gestão são React.
 
-Planos mensais: Essencial **7 995 Kz / 2 estabelecimentos**, Profissional **14 995 Kz / 5**, Multiespaços **23 995 Kz / 10**. Assinaturas trimestrais (3 meses), semestrais (6) e anuais (12), cobradas antecipadamente pelo preço mensal sem desconto adicional. Até 500 produtos por estabelecimento. As assinaturas são controladas manualmente pela Muds: plano, estado, validade e referência de pagamento verificado. Não há débito automático, processamento de pagamentos ou emissão fiscal de faturas.
+Assinaturas pré-pagas, em Kz, sem cobrança automática:
+
+| Plano | Estabelecimentos | Trimestre | Semestre (–5%) | Ano (–10%) |
+| --- | ---: | ---: | ---: | ---: |
+| Essencial | 1 | 24 900 | 47 310 | 89 640 |
+| Profissional | Até 3 | 59 700 | 113 430 | 214 920 |
+| Multiespaços | Até 8 | 119 700 | 227 430 | 430 920 |
+
+Para mais de 8 estabelecimentos, solicitar cotação. Até 500 produtos por estabelecimento. As assinaturas são controladas manualmente pela Muds após verificação do pagamento; não há débito automático, processamento de pagamentos ou emissão fiscal de faturas. Os preços publicados são os totais do período e não acrescentam IVA nem retenção. Pedidos existentes conservam total e lotação anteriores; termos pagos mantêm a lotação até ao fim da sua validade. A migração SQLite é aditiva; testar e validar uma cópia antes da publicação.
 
 Um menu e o QR só ficam públicos quando o proprietário solicita publicação, a Muds aprova o estabelecimento e a assinatura está ativa dentro da validade. Alterar nome, WhatsApp ou morada devolve o espaço à revisão. Os limites são aplicados no servidor. Uma redução de plano é bloqueada se o número de espaços ultrapassar o novo limite.
 

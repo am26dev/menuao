@@ -300,6 +300,7 @@ test("Branding, moderated product photos, private proofs and notification emails
             status: "active",
             billingCycle: "trimestral",
             reference: "TEST-VERIFIED",
+            requestId: subscription.data.requestId,
             confirmationPassword: password,
           },
           admin.cookie,
