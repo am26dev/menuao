@@ -3,7 +3,14 @@ import { installCommerceRoutes } from "./commerce-routes.mjs";
 import nodemailer from "nodemailer";
 import { installAccountRoutes } from "./account-routes.mjs";
 import { startOperations } from "./operations.mjs";
-import { plans, billingCycles, catalogQuote, quotaFor, migrateSubscriptionPricing, immediatePricingTransaction } from "./subscription-pricing.mjs";
+import {
+  plans,
+  billingCycles,
+  catalogQuote,
+  quotaFor,
+  migrateSubscriptionPricing,
+  immediatePricingTransaction,
+} from "./subscription-pricing.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { randomBytes, scrypt, timingSafeEqual, createHash } from "node:crypto";
 import { promisify } from "node:util";
@@ -497,12 +504,13 @@ INSERT OR IGNORE INTO subscriptions(user) SELECT id FROM users WHERE role='owner
     next();
   }
   function subscription(id) {
-    const record =
-      db.prepare("SELECT * FROM subscriptions WHERE user=?").get(id) || {
-        plan: "essencial",
-        status: "pending",
-        ends_at: null,
-      };
+    const record = db
+      .prepare("SELECT * FROM subscriptions WHERE user=?")
+      .get(id) || {
+      plan: "essencial",
+      status: "pending",
+      ends_at: null,
+    };
     return { ...record, effectiveSpaceLimit: quotaFor(record) };
   }
   function ownedSpace(req, id) {
@@ -663,7 +671,9 @@ INSERT OR IGNORE INTO subscriptions(user) SELECT id FROM users WHERE role='owner
       ).run(
         id,
         catalogQuote(req.body.plan, "trimestral") ? req.body.plan : "essencial",
-        catalogQuote("essencial", req.body.billingCycle) ? req.body.billingCycle : "trimestral",
+        catalogQuote("essencial", req.body.billingCycle)
+          ? req.body.billingCycle
+          : "trimestral",
         plans.essencial.spaces,
       );
       db.exec("COMMIT");
@@ -1306,39 +1316,60 @@ INSERT OR IGNORE INTO subscriptions(user) SELECT id FROM users WHERE role='owner
       const b = req.body;
       const result = immediatePricingTransaction(db, () => {
         const previous = subscription(Number(req.params.id)),
-          cycle = b.billingCycle || previous.requested_cycle || previous.billing_cycle || "trimestral",
+          cycle =
+            b.billingCycle ||
+            previous.requested_cycle ||
+            previous.billing_cycle ||
+            "trimestral",
           quote = catalogQuote(b.plan, cycle),
           now = Date.now(),
           settling = b.status === "active" && !!previous.request_id,
-          hasCurrentTerm = previous.ends_at > now && previous.space_limit != null && previous.contract_total != null,
-          keepingTerm = hasCurrentTerm && !settling && b.plan === previous.plan && cycle === previous.billing_cycle,
+          hasCurrentTerm =
+            previous.ends_at > now &&
+            previous.space_limit != null &&
+            previous.contract_total != null,
+          keepingTerm =
+            hasCurrentTerm &&
+            !settling &&
+            b.plan === previous.plan &&
+            cycle === previous.billing_cycle,
           proposedEnd =
             b.endsAt === undefined && keepingTerm
               ? previous.ends_at
               : b.endsAt === undefined
-              ? (() => {
-                  const d = new Date(
-                    previous.requested_kind === "renew"
-                      ? Math.max(Date.now(), previous.ends_at || 0)
-                      : Date.now(),
-                  );
-                  const day = d.getUTCDate();
-                  d.setUTCDate(1);
-                  d.setUTCMonth(
-                    d.getUTCMonth() + (billingCycles[cycle]?.months || 0),
-                  );
-                  const lastDay = new Date(
-                    Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0),
-                  ).getUTCDate();
-                  d.setUTCDate(Math.min(day, lastDay));
-                  return d.getTime();
-                })()
-              : Number(b.endsAt),
-          ends = hasCurrentTerm && b.status === "active" ? Math.max(proposedEnd, previous.ends_at) : proposedEnd,
+                ? (() => {
+                    const d = new Date(
+                      previous.requested_kind === "renew"
+                        ? Math.max(Date.now(), previous.ends_at || 0)
+                        : Date.now(),
+                    );
+                    const day = d.getUTCDate();
+                    d.setUTCDate(1);
+                    d.setUTCMonth(
+                      d.getUTCMonth() + (billingCycles[cycle]?.months || 0),
+                    );
+                    const lastDay = new Date(
+                      Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0),
+                    ).getUTCDate();
+                    d.setUTCDate(Math.min(day, lastDay));
+                    return d.getTime();
+                  })()
+                : Number(b.endsAt),
+          ends =
+            hasCurrentTerm && b.status === "active"
+              ? Math.max(proposedEnd, previous.ends_at)
+              : proposedEnd,
           id = Number(req.params.id);
 
-        if (b.status === "active" && (previous.request_id ?? null) !== (b.requestId ?? null))
-          return { code: 409, message: "O pedido pendente já mudou. Atualiza a lista e confirma a referência correta." };
+        if (
+          b.status === "active" &&
+          (previous.request_id ?? null) !== (b.requestId ?? null)
+        )
+          return {
+            code: 409,
+            message:
+              "O pedido pendente já mudou. Atualiza a lista e confirma a referência correta.",
+          };
         if (
           !quote ||
           !["pending", "active", "suspended", "cancelled"].includes(b.status) ||
@@ -1348,36 +1379,83 @@ INSERT OR IGNORE INTO subscriptions(user) SELECT id FROM users WHERE role='owner
             Date.now() +
               (previous.requested_kind === "renew" ? 732 : 366) * 86400000
         )
-          return { code: 400, message: "Plano, estado ou validade inválidos para o período solicitado." };
+          return {
+            code: 400,
+            message:
+              "Plano, estado ou validade inválidos para o período solicitado.",
+          };
         if (
           b.status === "active" &&
           (ends <= Date.now() || !clean(b.reference, 200))
         )
-          return { code: 400, message: "Indica a validade futura e a referência do pagamento verificado." };
+          return {
+            code: 400,
+            message:
+              "Indica a validade futura e a referência do pagamento verificado.",
+          };
         if (
-          !db.prepare("SELECT id FROM users WHERE id=? AND role='owner'").get(id)
+          !db
+            .prepare("SELECT id FROM users WHERE id=? AND role='owner'")
+            .get(id)
         )
           return { code: 404, message: "Conta não encontrada." };
-        if (settling &&
-          (b.plan !== previous.requested_plan || cycle !== previous.requested_cycle ||
-           !Number.isSafeInteger(previous.requested_total) || !Number.isSafeInteger(previous.requested_space_limit)))
-          return { code: 409, message: "Confirma o plano e o período do pedido já emitido. Não alteres o seu valor." };
+        if (
+          settling &&
+          (b.plan !== previous.requested_plan ||
+            cycle !== previous.requested_cycle ||
+            !Number.isSafeInteger(previous.requested_total) ||
+            !Number.isSafeInteger(previous.requested_space_limit))
+        )
+          return {
+            code: 409,
+            message:
+              "Confirma o plano e o período do pedido já emitido. Não alteres o seu valor.",
+          };
 
-        const spaces = settling ? previous.requested_space_limit : keepingTerm ? previous.space_limit : quote.spaces;
-        const gross = settling ? previous.requested_total : keepingTerm ? previous.contract_total : quote.total;
-        const preservingPaidQuota = settling && hasCurrentTerm && previous.space_limit > spaces;
-        const protectedLimit = preservingPaidQuota ? Math.max(previous.space_limit, previous.previous_space_limit ?? 0) : previous.previous_space_limit;
-        const protectedUntil = preservingPaidQuota ? Math.max(previous.ends_at, previous.previous_space_limit_until ?? 0) : previous.previous_space_limit_until;
+        const spaces = settling
+          ? previous.requested_space_limit
+          : keepingTerm
+            ? previous.space_limit
+            : quote.spaces;
+        const gross = settling
+          ? previous.requested_total
+          : keepingTerm
+            ? previous.contract_total
+            : quote.total;
+        const preservingPaidQuota =
+          settling && hasCurrentTerm && previous.space_limit > spaces;
+        const protectedLimit = preservingPaidQuota
+          ? Math.max(previous.space_limit, previous.previous_space_limit ?? 0)
+          : previous.previous_space_limit;
+        const protectedUntil = preservingPaidQuota
+          ? Math.max(previous.ends_at, previous.previous_space_limit_until ?? 0)
+          : previous.previous_space_limit_until;
         if (
           b.status === "active" &&
-          db.prepare("SELECT COUNT(*) AS n FROM spaces WHERE owner=?").get(id).n >
-          spaces
+          db.prepare("SELECT COUNT(*) AS n FROM spaces WHERE owner=?").get(id)
+            .n > spaces
         )
-          return { code: 409, message: "A conta tem mais estabelecimentos que o limite deste plano." };
+          return {
+            code: 409,
+            message:
+              "A conta tem mais estabelecimentos que o limite deste plano.",
+          };
         if (b.status === "active") {
           db.prepare(
             "INSERT INTO subscriptions(user,plan,status,ends_at,reference,updated_at,billing_cycle,space_limit,contract_total,previous_space_limit,previous_space_limit_until) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(user) DO UPDATE SET plan=excluded.plan,status=excluded.status,ends_at=excluded.ends_at,reference=excluded.reference,updated_at=excluded.updated_at,billing_cycle=excluded.billing_cycle,space_limit=excluded.space_limit,contract_total=excluded.contract_total,previous_space_limit=excluded.previous_space_limit,previous_space_limit_until=excluded.previous_space_limit_until,requested_plan=NULL,requested_cycle=NULL,request_id=NULL,requested_kind=NULL,requested_at=NULL,requested_total=NULL,requested_space_limit=NULL",
-          ).run(id, b.plan, b.status, ends, clean(b.reference, 200), now, cycle, spaces, gross, protectedLimit ?? null, protectedUntil ?? null);
+          ).run(
+            id,
+            b.plan,
+            b.status,
+            ends,
+            clean(b.reference, 200),
+            now,
+            cycle,
+            spaces,
+            gross,
+            protectedLimit ?? null,
+            protectedUntil ?? null,
+          );
           if (settling)
             db.prepare(
               "UPDATE payment_proofs SET status='verified' WHERE user=? AND request_id=? AND status='pending'",
@@ -1387,9 +1465,20 @@ INSERT OR IGNORE INTO subscriptions(user) SELECT id FROM users WHERE role='owner
             "INSERT INTO subscriptions(user,status,updated_at,space_limit) VALUES(?,?,?,?) ON CONFLICT(user) DO UPDATE SET status=excluded.status,updated_at=excluded.updated_at",
           ).run(id, b.status, now, plans.essencial.spaces);
         }
-        audit(req, "subscription." + b.status, id, b.status === "active"
-          ? b.plan + " " + cycle + " " + gross + " Kz " + clean(b.reference, 200)
-          : "Estado alterado; termos e pedidos preservados");
+        audit(
+          req,
+          "subscription." + b.status,
+          id,
+          b.status === "active"
+            ? b.plan +
+                " " +
+                cycle +
+                " " +
+                gross +
+                " Kz " +
+                clean(b.reference, 200)
+            : "Estado alterado; termos e pedidos preservados",
+        );
         return {};
       });
       if (result.code) return fail(res, result.message, result.code);
@@ -1524,6 +1613,87 @@ INSERT OR IGNORE INTO subscriptions(user) SELECT id FROM users WHERE role='owner
     res.set("Cache-Control", "private, no-store");
     res.sendFile(path.resolve(uploadsDir, req.params.file));
   });
+  // SEO e divulgação responsável (auditoria de lançamento).
+  const siteUrl = (process.env.PUBLIC_URL || "https://menuao.online").replace(
+    /\/+$/,
+    "",
+  );
+  const privatePaths = [
+    "/api/",
+    "/acesso-muds",
+    "/gestao",
+    "/perfil",
+    "/painel",
+    "/ativar-equipa",
+    "/redefinir-senha",
+    "/alterar-senha",
+    "/assinatura",
+  ];
+  app.get("/robots.txt", (req, res) =>
+    res
+      .type("text/plain")
+      .set("Cache-Control", "public, max-age=3600")
+      .send(
+        "User-agent: *\nAllow: /\n" +
+          privatePaths.map((p) => "Disallow: " + p).join("\n") +
+          "\n\nSitemap: " +
+          siteUrl +
+          "/sitemap.xml\n",
+      ),
+  );
+  app.get("/sitemap.xml", (req, res) => {
+    const xml = (v) =>
+      String(v).replace(
+        /[<>&'"]/g,
+        (c) =>
+          ({
+            "<": "&lt;",
+            ">": "&gt;",
+            "&": "&amp;",
+            "'": "&apos;",
+            '"': "&quot;",
+          })[c],
+      );
+    const pages = [
+      "/",
+      "/espacos-de-alimentacao",
+      "/demo",
+      "/criar-conta",
+      "/privacidade",
+      "/termos",
+    ];
+    const menus = db
+      .prepare(
+        "SELECT s.slug FROM spaces s JOIN subscriptions b ON s.owner=b.user JOIN users u ON s.owner=u.id WHERE s.published=1 AND s.approval='approved' AND b.status='active' AND b.ends_at>? AND u.disabled=0 ORDER BY s.slug LIMIT 45000",
+      )
+      .all(Date.now())
+      .map((r) => "/m/" + encodeURIComponent(r.slug));
+    res
+      .type("application/xml")
+      .set("Cache-Control", "public, max-age=3600")
+      .send(
+        '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' +
+          [...pages, ...menus]
+            .map((p) => "  <url><loc>" + xml(siteUrl + p) + "</loc></url>")
+            .join("\n") +
+          "\n</urlset>\n",
+      );
+  });
+  app.get("/.well-known/security.txt", (req, res) => {
+    const expires = new Date(Date.now() + 180 * 864e5).toISOString();
+    res
+      .type("text/plain")
+      .set("Cache-Control", "public, max-age=86400")
+      .send(
+        "Contact: mailto:" +
+          (process.env.SECURITY_CONTACT || "seguranca@menuao.online") +
+          "\nExpires: " +
+          expires +
+          "\nPreferred-Languages: pt, en\nCanonical: " +
+          siteUrl +
+          "/.well-known/security.txt\n",
+      );
+  });
   app.use(["/acesso-muds", "/gestao", "/perfil"], (req, res, next) => {
     res.set("X-Robots-Tag", "noindex, nofollow, noarchive");
     next();
@@ -1560,6 +1730,16 @@ INSERT OR IGNORE INTO subscriptions(user) SELECT id FROM users WHERE role='owner
         .sendFile(path.resolve("public/index.html")),
   );
   app.use("/api", (req, res) => fail(res, "Recurso não encontrado.", 404));
+  // Página 404 própria: evita a página por omissão do Express.
+  app.use((req, res) =>
+    res
+      .status(404)
+      .set("Cache-Control", "no-store")
+      .type("html")
+      .send(
+        '<!doctype html><html lang="pt-AO"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Página não encontrada — Menu Online</title><link rel="stylesheet" href="/style.css"></head><body><main><h1>Página não encontrada</h1><p>O endereço que procuras não existe ou foi removido.</p><p><a href="/">Voltar ao início</a></p></main></body></html>',
+      ),
+  );
   app.use((err, req, res, next) => {
     console.error("Request failed:", err.name);
     if (err.code === "AUTH_BUSY") {
